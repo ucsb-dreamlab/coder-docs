@@ -16,6 +16,7 @@ anchor-sections: false
       </nav>
       <div class="faq-hero__heading">
         <div>
+          <div hidden aria-hidden="true"></div>
           <h1>Frequently asked questions</h1>
           <p>
             Find quick answers about access, Coder cloud workspaces, the AI

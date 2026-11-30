@@ -10,6 +10,7 @@ anchor-sections: false
   <section class="home-intro">
     <div class="site-grid home-intro__grid">
       <div class="home-intro__content">
+        <div hidden aria-hidden="true"></div>
         <h1>
           DREAM Lab<br>
           Cloud Services
