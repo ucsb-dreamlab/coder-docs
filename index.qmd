@@ -10,10 +10,6 @@ anchor-sections: false
   <section class="home-intro">
     <div class="site-grid home-intro__grid">
       <div class="home-intro__content">
-        <p class="home-eyebrow">
-          <span aria-hidden="true"></span>
-          UCSB Library
-        </p>
         <h1>
           DREAM Lab<br>
           Cloud Services
@@ -48,10 +44,6 @@ anchor-sections: false
     <div class="site-grid">
       <div class="home-section__heading">
         <div>
-          <p class="home-eyebrow">
-            <span aria-hidden="true"></span>
-            Cloud services
-          </p>
           <h2>What we offer</h2>
         </div>
         <p>
@@ -112,10 +104,6 @@ anchor-sections: false
     <div class="site-grid">
       <div class="home-section__heading">
         <div>
-          <p class="home-eyebrow">
-            <span aria-hidden="true"></span>
-            A simple start
-          </p>
           <h2>Getting started in 3 steps</h2>
         </div>
         <a class="home-link" href="guides/getting-started.html">
@@ -162,10 +150,6 @@ anchor-sections: false
   <section class="home-help" id="support">
     <div class="site-grid home-help__inner">
       <div>
-        <p class="home-eyebrow home-eyebrow--light">
-          <span aria-hidden="true"></span>
-          Support
-        </p>
         <h2>Need help?</h2>
         <p>
           Find quick answers in our guides and FAQ, join the UCSB Carpentry

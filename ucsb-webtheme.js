@@ -475,20 +475,13 @@
       var subtitleEl = titleBlock.querySelector('.subtitle, p.subtitle');
       var pageSubtitle = subtitleEl ? subtitleEl.textContent.trim() : '';
 
-      var eyebrowText = 'Documentation';
       var parentCrumbHtml = '';
       if (activeNav === 'getting-started') {
-        eyebrowText = 'Getting Started';
         parentCrumbHtml =
           '<a href="' +
           resolveHref('guides/index.html') +
           '">Guides</a><span aria-hidden="true">/</span>';
-      } else if (activeNav === 'ai-gateway') {
-        eyebrowText = 'AI Services';
-      } else if (activeNav === 'coder') {
-        eyebrowText = 'Coder Workspaces';
       } else if (activeNav === 'guides') {
-        eyebrowText = 'Guides';
         parentCrumbHtml =
           '<a href="' +
           resolveHref('guides/index.html') +
@@ -511,9 +504,6 @@
         '</nav>' +
         '<div class="doc-hero__heading">' +
         '<div>' +
-        '<p class="eyebrow label">' +
-        eyebrowText +
-        '</p>' +
         '<h1>' +
         pageTitle +
         '</h1>' +
