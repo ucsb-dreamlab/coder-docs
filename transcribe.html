@@ -696,22 +696,430 @@
       return specs;
     }
 
-    async function decodeAudioFile(file) {
-      const arrayBuf = await file.arrayBuffer();
+    async function parseMp4AacTrackFromFile(file) {
+      const readAscii = (bytes, off, len) => {
+        let s = "";
+        for (let i = 0; i < len && off + i < bytes.length; i++) {
+          s += String.fromCharCode(bytes[off + i]);
+        }
+        return s;
+      };
+
+      const readBoxHeader = (bytes, view, off, end) => {
+        if (off + 8 > end) return null;
+        let size = view.getUint32(off, false);
+        const type = readAscii(bytes, off + 4, 4);
+        let headerSize = 8;
+        if (size === 1) {
+          if (off + 16 > end) return null;
+          const hi = view.getUint32(off + 8, false);
+          const lo = view.getUint32(off + 12, false);
+          size = hi * 4294967296 + lo;
+          headerSize = 16;
+        } else if (size === 0) {
+          size = end - off;
+        }
+        if (size < headerSize || off + size > end) return null;
+        return { type, size, headerSize, bodyStart: off + headerSize, boxEnd: off + size };
+      };
+
+      const findBoxes = (bytes, view, start, end, targetType) => {
+        const out = [];
+        let off = start;
+        while (off + 8 <= end) {
+          const h = readBoxHeader(bytes, view, off, end);
+          if (!h) break;
+          if (!targetType || h.type === targetType) out.push(h);
+          off = h.boxEnd;
+        }
+        return out;
+      };
+
+      // Locate top-level 'moov' box via 16-byte slices so 'mdat' is never loaded into RAM to parse headers
+      let moovBuf = null;
+      let topOff = 0;
+      while (topOff + 8 <= file.size) {
+        const hdrBuf = await file.slice(topOff, Math.min(file.size, topOff + 16)).arrayBuffer();
+        const hdrBytes = new Uint8Array(hdrBuf);
+        const hdrView = new DataView(hdrBuf);
+        let size = hdrView.getUint32(0, false);
+        const type = readAscii(hdrBytes, 4, 4);
+        let headerSize = 8;
+        if (size === 1) {
+          if (hdrBuf.byteLength < 16) break;
+          size = hdrView.getUint32(8, false) * 4294967296 + hdrView.getUint32(12, false);
+          headerSize = 16;
+        } else if (size === 0) {
+          size = file.size - topOff;
+        }
+        if (size < headerSize || topOff + size > file.size) break;
+        if (type === "moov") {
+          moovBuf = await file.slice(topOff + headerSize, topOff + size).arrayBuffer();
+          break;
+        }
+        topOff += size;
+      }
+
+      if (!moovBuf) return null;
+      const bytes = new Uint8Array(moovBuf);
+      const view = new DataView(moovBuf);
+
+      const traks = findBoxes(bytes, view, 0, bytes.length, "trak");
+      for (const trak of traks) {
+        const mdia = findBoxes(bytes, view, trak.bodyStart, trak.boxEnd, "mdia")[0];
+        if (!mdia) continue;
+        const hdlr = findBoxes(bytes, view, mdia.bodyStart, mdia.boxEnd, "hdlr")[0];
+        if (!hdlr || hdlr.bodyStart + 12 > hdlr.boxEnd) continue;
+        const handlerType = readAscii(bytes, hdlr.bodyStart + 8, 4);
+        if (handlerType !== "soun") continue;
+
+        let timeScale = 44100;
+        const mdhd = findBoxes(bytes, view, mdia.bodyStart, mdia.boxEnd, "mdhd")[0];
+        if (mdhd) {
+          const ver = bytes[mdhd.bodyStart];
+          timeScale = view.getUint32(mdhd.bodyStart + (ver === 1 ? 20 : 12), false);
+        }
+
+        const minf = findBoxes(bytes, view, mdia.bodyStart, mdia.boxEnd, "minf")[0];
+        if (!minf) continue;
+        const stbl = findBoxes(bytes, view, minf.bodyStart, minf.boxEnd, "stbl")[0];
+        if (!stbl) continue;
+
+        const stsd = findBoxes(bytes, view, stbl.bodyStart, stbl.boxEnd, "stsd")[0];
+        if (!stsd || stsd.bodyStart + 16 > stsd.boxEnd) continue;
+        const entryBox = readBoxHeader(bytes, view, stsd.bodyStart + 8, stsd.boxEnd);
+        if (!entryBox) continue;
+
+        const codec = entryBox.type.trim();
+        if (codec.toLowerCase() !== "mp4a") continue;
+
+        const stsdVer = view.getUint16(entryBox.bodyStart + 8, false);
+        const channels = view.getUint16(entryBox.bodyStart + 16, false);
+        const pktSampleRate = view.getUint16(entryBox.bodyStart + 24, false) || timeScale;
+        let subBoxesStart = entryBox.bodyStart + 28;
+        if (stsdVer === 1) subBoxesStart += 16;
+        else if (stsdVer === 2) subBoxesStart += 36;
+
+        let esdsConfig = null;
+        const subBoxes = findBoxes(bytes, view, subBoxesStart, entryBox.boxEnd, null);
+        for (const sb of subBoxes) {
+          if (sb.type === "esds") {
+            esdsConfig = bytes.slice(sb.bodyStart, sb.boxEnd);
+            break;
+          }
+        }
+
+        const stscBox = findBoxes(bytes, view, stbl.bodyStart, stbl.boxEnd, "stsc")[0];
+        const stszBox = findBoxes(bytes, view, stbl.bodyStart, stbl.boxEnd, "stsz")[0];
+        const stcoBox = findBoxes(bytes, view, stbl.bodyStart, stbl.boxEnd, "stco")[0];
+        const co64Box = findBoxes(bytes, view, stbl.bodyStart, stbl.boxEnd, "co64")[0];
+
+        const stsc = [];
+        if (stscBox) {
+          const count = view.getUint32(stscBox.bodyStart + 4, false);
+          let p = stscBox.bodyStart + 8;
+          for (let i = 0; i < count && p + 12 <= stscBox.boxEnd; i++, p += 12) {
+            stsc.push({
+              firstChunk: view.getUint32(p, false),
+              samplesPerChunk: view.getUint32(p + 4, false),
+            });
+          }
+        }
+
+        let defaultSampleSize = 0;
+        let sampleCount = 0;
+        let sampleSizes = null;
+        if (stszBox) {
+          defaultSampleSize = view.getUint32(stszBox.bodyStart + 4, false);
+          sampleCount = view.getUint32(stszBox.bodyStart + 8, false);
+          if (defaultSampleSize === 0) {
+            sampleSizes = new Uint32Array(sampleCount);
+            let p = stszBox.bodyStart + 12;
+            for (let i = 0; i < sampleCount && p + 4 <= stszBox.boxEnd; i++, p += 4) {
+              sampleSizes[i] = view.getUint32(p, false);
+            }
+          }
+        }
+
+        const chunkOffsets = [];
+        if (stcoBox) {
+          const count = view.getUint32(stcoBox.bodyStart + 4, false);
+          let p = stcoBox.bodyStart + 8;
+          for (let i = 0; i < count && p + 4 <= stcoBox.boxEnd; i++, p += 4) {
+            chunkOffsets.push(view.getUint32(p, false));
+          }
+        } else if (co64Box) {
+          const count = view.getUint32(co64Box.bodyStart + 4, false);
+          let p = co64Box.bodyStart + 8;
+          for (let i = 0; i < count && p + 8 <= co64Box.boxEnd; i++, p += 8) {
+            chunkOffsets.push(view.getUint32(p, false) * 4294967296 + view.getUint32(p + 4, false));
+          }
+        }
+
+        const sampleOffsets = [];
+        const sampleByteSizes = [];
+        let stscIdx = 0;
+        let sampleIdx = 0;
+
+        for (let cIdx = 0; cIdx < chunkOffsets.length; cIdx++) {
+          const chunkNum = cIdx + 1;
+          while (stscIdx + 1 < stsc.length && chunkNum >= stsc[stscIdx + 1].firstChunk) {
+            stscIdx++;
+          }
+          const nSamples = stsc.length > 0 ? stsc[stscIdx].samplesPerChunk : 0;
+          let curOffset = chunkOffsets[cIdx];
+          for (let s = 0; s < nSamples; s++) {
+            if (sampleCount && sampleIdx >= sampleCount) break;
+            const sz = defaultSampleSize || (sampleSizes ? sampleSizes[sampleIdx] : 0);
+            sampleOffsets.push(curOffset);
+            sampleByteSizes.push(sz);
+            curOffset += sz;
+            sampleIdx++;
+          }
+        }
+
+        return {
+          codec,
+          channels,
+          sampleRate: timeScale || pktSampleRate,
+          esdsConfig,
+          sampleOffsets: new Float64Array(sampleOffsets),
+          sampleByteSizes: new Uint32Array(sampleByteSizes),
+        };
+      }
+      return null;
+    }
+
+    function downmixAudioBufferToMonoInt16(audioBuffer) {
+      const nCh = audioBuffer.numberOfChannels;
+      const len = audioBuffer.length;
+      const scale = 1 / nCh;
+      const pcm16 = new Int16Array(len);
+      if (nCh === 1) {
+        const ch0 = audioBuffer.getChannelData(0);
+        for (let i = 0; i < len; i++) {
+          const s = Math.max(-1, Math.min(1, ch0[i]));
+          pcm16[i] = s < 0 ? s * 0x8000 : s * 0x7fff;
+        }
+      } else {
+        const channels = [];
+        for (let ch = 0; ch < nCh; ch++) {
+          channels.push(audioBuffer.getChannelData(ch));
+        }
+        for (let i = 0; i < len; i++) {
+          let sum = 0;
+          for (let ch = 0; ch < nCh; ch++) {
+            sum += channels[ch][i] * scale;
+          }
+          const s = Math.max(-1, Math.min(1, sum));
+          pcm16[i] = s < 0 ? s * 0x8000 : s * 0x7fff;
+        }
+      }
+      return pcm16;
+    }
+
+    // Batched ADTS AAC-LC fallback for multi-hour .m4a files that exceed single-buffer Web Audio RAM limits
+    async function decodeMp4AacInBatches(file, track, targetSampleRate, onStatus) {
+      const FREQS = [96000, 88200, 64000, 48000, 44100, 32000, 24000, 22050, 16000, 12000, 11025, 8000, 7350];
+      let profile = 1; // AAC-LC
+      let freqIdx = FREQS.indexOf(track.sampleRate);
+      if (freqIdx < 0) freqIdx = 4;
+      let chanCfg = track.channels || 1;
+
+      if (track.esdsConfig) {
+        const eb = track.esdsConfig;
+        for (let i = 0; i + 4 < eb.length; i++) {
+          if (eb[i] === 0x05) {
+            let p = i + 1;
+            let len = 0;
+            for (let k = 0; k < 4 && p < eb.length; k++) {
+              const c = eb[p++];
+              len = (len << 7) | (c & 0x7f);
+              if (!(c & 0x80)) break;
+            }
+            if (len >= 2 && p + 2 <= eb.length) {
+              const b0 = eb[p];
+              const b1 = eb[p + 1];
+              const aot = (b0 >> 3) & 0x1f;
+              const fi = ((b0 & 0x07) << 1) | (b1 >> 7);
+              const cc = (b1 >> 3) & 0x0f;
+              if (aot >= 1 && aot <= 4) profile = aot - 1;
+              if (fi >= 0 && fi < 13) freqIdx = fi;
+              if (cc >= 1 && cc <= 7) chanCfg = cc;
+              break;
+            }
+          }
+        }
+      }
+
+      const numFrames = track.sampleOffsets.length;
+      const FRAMES_PER_BATCH = 12000; // ~4.5 minutes per batch
       const AudioCtx = window.AudioContext || window.webkitAudioContext;
-      const ctx = new AudioCtx();
+      const decodedChunks = [];
+      let totalPcmSamples = 0;
+
+      for (let startFrame = 0; startFrame < numFrames; startFrame += FRAMES_PER_BATCH) {
+        const endFrame = Math.min(numFrames, startFrame + FRAMES_PER_BATCH);
+        if (onStatus) {
+          const frac = startFrame / numFrames;
+          onStatus(`Decoding long AAC audio in segments (${Math.round(frac * 100)}%)...`, frac);
+        }
+
+        let batchAdtsBytes = 0;
+        let minByteOff = Infinity;
+        let maxByteEnd = 0;
+        for (let f = startFrame; f < endFrame; f++) {
+          const off = track.sampleOffsets[f];
+          const sz = track.sampleByteSizes[f];
+          if (sz > 0) {
+            batchAdtsBytes += sz + 7;
+            if (off < minByteOff) minByteOff = off;
+            if (off + sz > maxByteEnd) maxByteEnd = off + sz;
+          }
+        }
+        if (batchAdtsBytes === 0) continue;
+
+        const rawSliceBuf = await file.slice(minByteOff, maxByteEnd).arrayBuffer();
+        const rawSliceBytes = new Uint8Array(rawSliceBuf);
+        const adtsBuf = new Uint8Array(batchAdtsBytes);
+        let writeOff = 0;
+
+        for (let f = startFrame; f < endFrame; f++) {
+          const sz = track.sampleByteSizes[f];
+          if (sz === 0) continue;
+          const relOff = track.sampleOffsets[f] - minByteOff;
+          const fullLen = sz + 7;
+          adtsBuf[writeOff + 0] = 0xff;
+          adtsBuf[writeOff + 1] = 0xf1;
+          adtsBuf[writeOff + 2] = ((profile & 0x03) << 6) | ((freqIdx & 0x0f) << 2) | ((chanCfg >> 2) & 0x01);
+          adtsBuf[writeOff + 3] = ((chanCfg & 0x03) << 6) | ((fullLen >> 11) & 0x03);
+          adtsBuf[writeOff + 4] = (fullLen >> 3) & 0xff;
+          adtsBuf[writeOff + 5] = ((fullLen & 0x07) << 5) | 0x1f;
+          adtsBuf[writeOff + 6] = 0xfc;
+          adtsBuf.set(rawSliceBytes.subarray(relOff, relOff + sz), writeOff + 7);
+          writeOff += fullLen;
+        }
+
+        let ctx;
+        try {
+          ctx = new AudioCtx({ sampleRate: targetSampleRate });
+        } catch (_) {
+          ctx = new AudioCtx();
+        }
+        try {
+          const audioBuf = await ctx.decodeAudioData(adtsBuf.buffer);
+          const pcmBatch = downmixAudioBufferToMonoInt16(audioBuf);
+          decodedChunks.push(pcmBatch);
+          totalPcmSamples += pcmBatch.length;
+        } finally {
+          if (ctx && ctx.close) await ctx.close().catch(() => {});
+        }
+      }
+
+      const fullPcm = new Int16Array(totalPcmSamples);
+      let pos = 0;
+      for (const chunk of decodedChunks) {
+        fullPcm.set(chunk, pos);
+        pos += chunk.length;
+      }
+
+      return {
+        kind: "pcm16",
+        pcm16: fullPcm,
+        duration: totalPcmSamples / targetSampleRate,
+        sampleRate: targetSampleRate,
+        numberOfChannels: 1,
+        decoder: "segmented Web Audio AAC decoder",
+        sourceSummary: `AAC-LC (${track.sampleRate} Hz, ${track.channels} ch)`,
+      };
+    }
+
+    async function decodeAudioFile(file, targetSampleRate = 16000, hooks = {}) {
+      const { log, onStatus } = hooks;
+      const AudioCtx = window.AudioContext || window.webkitAudioContext;
       try {
-        return await ctx.decodeAudioData(arrayBuf);
-      } finally {
-        if (ctx.close) await ctx.close().catch(() => {});
+        const arrayBuf = await file.arrayBuffer();
+        let ctx;
+        try {
+          ctx = new AudioCtx({ sampleRate: targetSampleRate });
+        } catch (_) {
+          ctx = new AudioCtx();
+        }
+        try {
+          const audioBuffer = await ctx.decodeAudioData(arrayBuf);
+          const origChannels = audioBuffer.numberOfChannels;
+          const origRate = audioBuffer.sampleRate;
+          // Immediately compact to mono Int16 when already at targetSampleRate so the multi-channel Float32 AudioBuffer can be GC'd
+          if (origRate === targetSampleRate) {
+            const pcm16 = downmixAudioBufferToMonoInt16(audioBuffer);
+            return {
+              kind: "pcm16",
+              pcm16,
+              duration: pcm16.length / targetSampleRate,
+              sampleRate: targetSampleRate,
+              numberOfChannels: 1,
+              decoder: "Web Audio API",
+              sourceSummary: `${origRate} Hz, ${origChannels} ch -> mono PCM16`,
+            };
+          }
+          return {
+            kind: "audiobuffer",
+            audioBuffer,
+            duration: audioBuffer.duration,
+            sampleRate: origRate,
+            numberOfChannels: origChannels,
+            decoder: "Web Audio API",
+            sourceSummary: `${origRate} Hz, ${origChannels} ch`,
+          };
+        } finally {
+          if (ctx && ctx.close) await ctx.close().catch(() => {});
+        }
+      } catch (webAudioErr) {
+        const reason = webAudioErr && webAudioErr.message ? webAudioErr.message : String(webAudioErr);
+        const track = await parseMp4AacTrackFromFile(file).catch(() => null);
+        if (track) {
+          if (log) {
+            log(
+              `Full-file Web Audio decode failed for "${file.name}" (${reason}) — falling back to segmented AAC decoding...`
+            );
+          }
+          return await decodeMp4AacInBatches(file, track, targetSampleRate, onStatus);
+        }
+        throw webAudioErr;
       }
     }
 
-    async function sliceAndEncodeWavBase64(audioBuffer, startSec, durSec, targetSampleRate) {
+    async function sliceAndEncodeWavBase64(decodedAudio, startSec, durSec, targetSampleRate) {
+      if (decodedAudio && decodedAudio.kind === "pcm16") {
+        const srcRate = decodedAudio.sampleRate;
+        const startSample = Math.max(0, Math.floor(startSec * srcRate));
+        const endSample = Math.min(decodedAudio.pcm16.length, Math.ceil((startSec + durSec) * srcRate));
+        const subPcm = decodedAudio.pcm16.subarray(startSample, Math.max(startSample + 1, endSample));
+        const wavBytes = encodeInt16PcmWav(subPcm, targetSampleRate);
+        return uint8ToBase64(wavBytes);
+      }
+
+      const audioBuffer = decodedAudio && decodedAudio.audioBuffer ? decodedAudio.audioBuffer : decodedAudio;
       const srcRate = audioBuffer.sampleRate;
       const startSample = Math.max(0, Math.floor(startSec * srcRate));
       const endSample = Math.min(audioBuffer.length, Math.ceil((startSec + durSec) * srcRate));
       const frameCount = Math.max(1, endSample - startSample);
+
+      const numChannels = audioBuffer.numberOfChannels;
+      const scale = 1 / numChannels;
+
+      if (srcRate === targetSampleRate) {
+        const monoSamples = new Float32Array(frameCount);
+        for (let ch = 0; ch < numChannels; ch++) {
+          const chData = audioBuffer.getChannelData(ch);
+          for (let i = 0; i < frameCount; i++) {
+            monoSamples[i] += chData[startSample + i] * scale;
+          }
+        }
+        const wavBytes = encodePcm16Wav(monoSamples, targetSampleRate);
+        return uint8ToBase64(wavBytes);
+      }
+
       const actualDur = frameCount / srcRate;
       const outFrames = Math.max(1, Math.ceil(actualDur * targetSampleRate));
 
@@ -720,8 +1128,6 @@
       const sliceBuffer = offline.createBuffer(1, frameCount, srcRate);
       const monoOut = sliceBuffer.getChannelData(0);
 
-      const numChannels = audioBuffer.numberOfChannels;
-      const scale = 1 / numChannels;
       for (let ch = 0; ch < numChannels; ch++) {
         const chData = audioBuffer.getChannelData(ch);
         for (let i = 0; i < frameCount; i++) {
@@ -738,6 +1144,39 @@
 
       const wavBytes = encodePcm16Wav(samples, targetSampleRate);
       return uint8ToBase64(wavBytes);
+    }
+
+    function encodeInt16PcmWav(int16Samples, sampleRate) {
+      const numSamples = int16Samples.length;
+      const buffer = new ArrayBuffer(44 + numSamples * 2);
+      const view = new DataView(buffer);
+
+      const writeStr = (offset, str) => {
+        for (let i = 0; i < str.length; i++) {
+          view.setUint8(offset + i, str.charCodeAt(i));
+        }
+      };
+
+      writeStr(0, "RIFF");
+      view.setUint32(4, 36 + numSamples * 2, true);
+      writeStr(8, "WAVE");
+      writeStr(12, "fmt ");
+      view.setUint32(16, 16, true); // PCM chunk size
+      view.setUint16(20, 1, true);  // PCM format
+      view.setUint16(22, 1, true);  // Mono (1 channel)
+      view.setUint32(24, sampleRate, true);
+      view.setUint32(28, sampleRate * 2, true); // byte rate
+      view.setUint16(32, 2, true);  // block align
+      view.setUint16(34, 16, true); // 16-bit
+      writeStr(36, "data");
+      view.setUint32(40, numSamples * 2, true);
+
+      let offset = 44;
+      for (let i = 0; i < numSamples; i++) {
+        view.setInt16(offset, int16Samples[i], true);
+        offset += 2;
+      }
+      return new Uint8Array(buffer);
     }
 
     function encodePcm16Wav(samples, sampleRate) {
@@ -1488,11 +1927,22 @@
       };
 
       try {
-        job.statusText = "Decoding audio via Web Audio API...";
+        job.statusText = "Decoding audio...";
         renderJobs();
-        const audioBuffer = await decodeAudioFile(job.file);
-        job.duration = audioBuffer.duration;
-        log(`Decoded "${job.file.name}": ${job.duration.toFixed(2)}s (${(job.duration / 60).toFixed(2)} mins), source ${audioBuffer.sampleRate} Hz, ${audioBuffer.numberOfChannels} ch`);
+        const decodedAudio = await decodeAudioFile(job.file, cfg.sampleRate, {
+          log,
+          onStatus: (text, frac) => {
+            job.statusText = text;
+            if (typeof frac === "number") {
+              job.progress = Math.max(5, Math.min(10, Math.round(5 + frac * 5)));
+            }
+            renderJobs();
+          },
+        });
+        job.duration = decodedAudio.duration;
+        log(
+          `Decoded "${job.file.name}" (${decodedAudio.decoder}): ${job.duration.toFixed(2)}s (${(job.duration / 60).toFixed(2)} mins) — ${decodedAudio.sourceSummary}`
+        );
 
         const specs = buildSpecs(job.duration, cfg.chunkDuration, cfg.overlap);
         log(`Prepared ${specs.length} overlapping chunk(s) (${cfg.chunkDuration}s max each, ${cfg.overlap}s overlap, ${cfg.sampleRate} Hz mono WAV)...`);
@@ -1510,7 +1960,7 @@
               job.statusText = `Encoding & transcribing chunk ${spec.idx + 1}/${specs.length} (${formatTs(spec.start)} - ${formatTs(spec.start + spec.dur)})...`;
               renderJobs();
               const base64Wav = await sliceAndEncodeWavBase64(
-                audioBuffer,
+                decodedAudio,
                 spec.start,
                 spec.dur,
                 cfg.sampleRate
