@@ -47,10 +47,6 @@ anchor-sections: false
         <div>
           <h2>What we offer</h2>
         </div>
-        <p>
-          Flexible tools supported by people who understand research,
-          teaching, and creative practice.
-        </p>
       </div>
 
       <div class="offer-grid">
