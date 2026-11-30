@@ -19,10 +19,6 @@ anchor-sections: false
         <div>
           <div hidden aria-hidden="true"></div>
           <h1>Guides &amp; Walkthroughs</h1>
-          <p class="doc-hero__subtitle">
-            Step-by-step guides for getting the most out of DREAM Lab Cloud
-            Services, Coder Workspaces, and AI tools.
-          </p>
         </div>
       </div>
     </div>
