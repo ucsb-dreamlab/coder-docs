@@ -24,40 +24,75 @@ settings).
 
 ## Magic Wormhole
 
-[Magic Wormhole](https://magic-wormhole.readthedocs.io/en/latest/) 
-is a command line utility that makes it easy to send files
-and directories directly between two machines using a short, one-time
-code. No accounts, servers, or SSH configuration required — just run a
-command on each side and the transfer happens over an end-to-end
-encrypted channel.
+[Magic Wormhole](https://magic-wormhole.readthedocs.io/en/latest/) is a command
+line utility that makes it easy to send files and directories directly between
+two machines using a short, one-time code. No accounts, servers, or SSH
+configuration required — just run a command in a terminal on each Workspace and
+the transfer happens over an end-to-end encrypted channel.
 
 You can use Magic Wormhole without installing it by running it with
-[`uvx`](https://docs.astral.sh/uv/guides/tools/), which executes Python
-tools in temporary environments. `uvx` is part of `uv` and is installed on all
-Coder Workspaces by default
+[`uvx`](https://docs.astral.sh/uv/guides/tools/), which executes Python tools
+in temporary environments. `uvx` is part of `uv` and is installed on all Coder
+Workspaces by default.
 
-**Sending a file or directory:**
+Open a terminal in both the **source** Workspace and the **destination**
+Workspace before starting.
 
-```bash
-uvx magic-wormhole send ./myfile.txt
-# or for a directory
-uvx magic-wormhole send ./my-project
-```
+### Single file or small folder
 
-Magic Wormhole will print a short code like `7-guitarist-revenge`. Use the code
-to download the files on the destination:
+1. **In the source Workspace**, send the file or folder:
 
-**Receiving a file or directory:**
+   ```bash
+   uvx magic-wormhole send ./myfile.txt
+   # or for a folder
+   uvx magic-wormhole send ./my-project
+   ```
 
-```bash
-uvx magic-wormhole receive 7-guitarist-revenge
-```
+   Magic Wormhole will print a one-time code such as `7-guitarist-revenge` and
+   wait for the receiver.
 
-The code is single-use and expires once the transfer completes or is
-cancelled.
+2. **In the destination Workspace**, `cd` into the directory where you want the
+   file or folder placed and run:
 
-This is a great way to migrate files and entire project directories
-between Coder workspaces!
+   ```bash
+   uvx magic-wormhole receive 7-guitarist-revenge
+   ```
+
+   Press `y` when prompted to accept the transfer (or pass `--accept-file` to
+   skip the confirmation prompt).
+
+The code is single-use and expires once the transfer completes or is cancelled.
+
+### Large folders or folders with symlinks
+
+When sending a directory directly, Magic Wormhole follows symlinks (duplicating
+linked files) and buffers the incoming zip archive in `/tmp`, which can fill up
+on Workspaces with a small `/tmp` filesystem. Archiving with `tar` first avoids
+both issues and preserves symlinks and permissions. This is the recommended way
+to migrate an entire `~/workspace` folder between Coder Workspaces.
+
+1. **In the source Workspace**, create a compressed archive and send it:
+
+   ```bash
+   tar -I "zstd -T0" -cf ~/transfer.tar.zst -C ~/workspace .
+   uvx magic-wormhole send ~/transfer.tar.zst
+   ```
+
+2. **In the destination Workspace**, receive the archive and extract it into
+   `~/workspace`:
+
+   ```bash
+   cd ~
+   uvx magic-wormhole receive 7-guitarist-revenge
+   tar -I "zstd -T0" -xf ~/transfer.tar.zst -C ~/workspace
+   ```
+
+3. **Clean up** the temporary archive on both Workspaces once the transfer is
+   complete:
+
+   ```bash
+   rm ~/transfer.tar.zst
+   ```
 
 ## Rclone: Connecting to Google Drive
 
