@@ -81,7 +81,7 @@ pre > code.sourceCode > span > a:first-child::before { text-decoration: underlin
 <link href="../site_libs/quarto-html/quarto-syntax-highlighting-63b5708e65d6cd79cd7618c58d0c21e7.css" rel="stylesheet" id="quarto-text-highlighting-styles">
 <script src="../site_libs/bootstrap/bootstrap.min.js"></script>
 <link href="../site_libs/bootstrap/bootstrap-icons.css" rel="stylesheet">
-<link href="../site_libs/bootstrap/bootstrap-cb61c712ca1a7fe70a83faed8e4da2d7.min.css" rel="stylesheet" append-hash="true" id="quarto-bootstrap" data-mode="light">
+<link href="../site_libs/bootstrap/bootstrap-294c318918178e6644cc5b7826cf49fd.min.css" rel="stylesheet" append-hash="true" id="quarto-bootstrap" data-mode="light">
 <script id="quarto-search-options" type="application/json">{
   "location": "navbar",
   "copy-button": false,
@@ -172,7 +172,11 @@ pre > code.sourceCode > span > a:first-child::before { text-decoration: underlin
    
   <ul>
   <li><a href="#coder-file-browser" id="toc-coder-file-browser" class="nav-link active" data-scroll-target="#coder-file-browser">Coder File Browser</a></li>
-  <li><a href="#magic-wormhole" id="toc-magic-wormhole" class="nav-link" data-scroll-target="#magic-wormhole">Magic Wormhole</a></li>
+  <li><a href="#magic-wormhole" id="toc-magic-wormhole" class="nav-link" data-scroll-target="#magic-wormhole">Magic Wormhole</a>
+  <ul class="collapse">
+  <li><a href="#single-file-or-small-folder" id="toc-single-file-or-small-folder" class="nav-link" data-scroll-target="#single-file-or-small-folder">Single file or small folder</a></li>
+  <li><a href="#large-folders-or-folders-with-symlinks" id="toc-large-folders-or-folders-with-symlinks" class="nav-link" data-scroll-target="#large-folders-or-folders-with-symlinks">Large folders or folders with symlinks</a></li>
+  </ul></li>
   <li><a href="#rclone-connecting-to-google-drive" id="toc-rclone-connecting-to-google-drive" class="nav-link" data-scroll-target="#rclone-connecting-to-google-drive">Rclone: Connecting to Google Drive</a></li>
   </ul>
 </nav>
@@ -369,17 +373,38 @@ pre > code.sourceCode > span > a:first-child::before { text-decoration: underlin
 </section>
 <section id="magic-wormhole" class="level2">
 <h2 class="anchored" data-anchor-id="magic-wormhole">Magic Wormhole</h2>
-<p><a href="https://magic-wormhole.readthedocs.io/en/latest/">Magic Wormhole</a> is a command line utility that makes it easy to send files and directories directly between two machines using a short, one-time code. No accounts, servers, or SSH configuration required — just run a command on each side and the transfer happens over an end-to-end encrypted channel.</p>
-<p>You can use Magic Wormhole without installing it by running it with <a href="https://docs.astral.sh/uv/guides/tools/"><code>uvx</code></a>, which executes Python tools in temporary environments. <code>uvx</code> is part of <code>uv</code> and is installed on all Coder Workspaces by default</p>
-<p><strong>Sending a file or directory:</strong></p>
+<p><a href="https://magic-wormhole.readthedocs.io/en/latest/">Magic Wormhole</a> is a command line utility that makes it easy to send files and directories directly between two machines using a short, one-time code. No accounts, servers, or SSH configuration required — just run a command in a terminal on each Workspace and the transfer happens over an end-to-end encrypted channel.</p>
+<p>You can use Magic Wormhole without installing it by running it with <a href="https://docs.astral.sh/uv/guides/tools/"><code>uvx</code></a>, which executes Python tools in temporary environments. <code>uvx</code> is part of <code>uv</code> and is installed on all Coder Workspaces by default.</p>
+<p>Open a terminal in both the <strong>source</strong> Workspace and the <strong>destination</strong> Workspace before starting.</p>
+<section id="single-file-or-small-folder" class="level3">
+<h3 class="anchored" data-anchor-id="single-file-or-small-folder">Single file or small folder</h3>
+<ol type="1">
+<li><p><strong>In the source Workspace</strong>, send the file or folder:</p>
 <div class="code-copy-outer-scaffold"><div class="sourceCode" id="cb1"><pre class="sourceCode bash code-with-copy"><code class="sourceCode bash"><span id="cb1-1"><a href="#cb1-1" aria-hidden="true" tabindex="-1"></a><span class="ex">uvx</span> magic-wormhole send ./myfile.txt</span>
-<span id="cb1-2"><a href="#cb1-2" aria-hidden="true" tabindex="-1"></a><span class="co"># or for a directory</span></span>
+<span id="cb1-2"><a href="#cb1-2" aria-hidden="true" tabindex="-1"></a><span class="co"># or for a folder</span></span>
 <span id="cb1-3"><a href="#cb1-3" aria-hidden="true" tabindex="-1"></a><span class="ex">uvx</span> magic-wormhole send ./my-project</span></code></pre></div><button title="Copy to Clipboard" class="code-copy-button"><i class="bi"></i></button></div>
-<p>Magic Wormhole will print a short code like <code>7-guitarist-revenge</code>. Use the code to download the files on the destination:</p>
-<p><strong>Receiving a file or directory:</strong></p>
+<p>Magic Wormhole will print a one-time code such as <code>7-guitarist-revenge</code> and wait for the receiver.</p></li>
+<li><p><strong>In the destination Workspace</strong>, <code>cd</code> into the directory where you want the file or folder placed and run:</p>
 <div class="code-copy-outer-scaffold"><div class="sourceCode" id="cb2"><pre class="sourceCode bash code-with-copy"><code class="sourceCode bash"><span id="cb2-1"><a href="#cb2-1" aria-hidden="true" tabindex="-1"></a><span class="ex">uvx</span> magic-wormhole receive 7-guitarist-revenge</span></code></pre></div><button title="Copy to Clipboard" class="code-copy-button"><i class="bi"></i></button></div>
+<p>Press <code>y</code> when prompted to accept the transfer (or pass <code>--accept-file</code> to skip the confirmation prompt).</p></li>
+</ol>
 <p>The code is single-use and expires once the transfer completes or is cancelled.</p>
-<p>This is a great way to migrate files and entire project directories between Coder workspaces!</p>
+</section>
+<section id="large-folders-or-folders-with-symlinks" class="level3">
+<h3 class="anchored" data-anchor-id="large-folders-or-folders-with-symlinks">Large folders or folders with symlinks</h3>
+<p>When sending a directory directly, Magic Wormhole follows symlinks (duplicating linked files) and buffers the incoming zip archive in <code>/tmp</code>, which can fill up on Workspaces with a small <code>/tmp</code> filesystem. Archiving with <code>tar</code> first avoids both issues and preserves symlinks and permissions. This is the recommended way to migrate an entire <code>~/workspace</code> folder between Coder Workspaces.</p>
+<ol type="1">
+<li><p><strong>In the source Workspace</strong>, create a compressed archive and send it:</p>
+<div class="code-copy-outer-scaffold"><div class="sourceCode" id="cb3"><pre class="sourceCode bash code-with-copy"><code class="sourceCode bash"><span id="cb3-1"><a href="#cb3-1" aria-hidden="true" tabindex="-1"></a><span class="fu">tar</span> <span class="at">-I</span> <span class="st">"zstd -T0"</span> <span class="at">-cf</span> ~/transfer.tar.zst <span class="at">-C</span> ~/workspace .</span>
+<span id="cb3-2"><a href="#cb3-2" aria-hidden="true" tabindex="-1"></a><span class="ex">uvx</span> magic-wormhole send ~/transfer.tar.zst</span></code></pre></div><button title="Copy to Clipboard" class="code-copy-button"><i class="bi"></i></button></div></li>
+<li><p><strong>In the destination Workspace</strong>, receive the archive and extract it into <code>~/workspace</code>:</p>
+<div class="code-copy-outer-scaffold"><div class="sourceCode" id="cb4"><pre class="sourceCode bash code-with-copy"><code class="sourceCode bash"><span id="cb4-1"><a href="#cb4-1" aria-hidden="true" tabindex="-1"></a><span class="bu">cd</span> ~</span>
+<span id="cb4-2"><a href="#cb4-2" aria-hidden="true" tabindex="-1"></a><span class="ex">uvx</span> magic-wormhole receive 7-guitarist-revenge</span>
+<span id="cb4-3"><a href="#cb4-3" aria-hidden="true" tabindex="-1"></a><span class="fu">tar</span> <span class="at">-I</span> <span class="st">"zstd -T0"</span> <span class="at">-xf</span> ~/transfer.tar.zst <span class="at">-C</span> ~/workspace</span></code></pre></div><button title="Copy to Clipboard" class="code-copy-button"><i class="bi"></i></button></div></li>
+<li><p><strong>Clean up</strong> the temporary archive on both Workspaces once the transfer is complete:</p>
+<div class="code-copy-outer-scaffold"><div class="sourceCode" id="cb5"><pre class="sourceCode bash code-with-copy"><code class="sourceCode bash"><span id="cb5-1"><a href="#cb5-1" aria-hidden="true" tabindex="-1"></a><span class="fu">rm</span> ~/transfer.tar.zst</span></code></pre></div><button title="Copy to Clipboard" class="code-copy-button"><i class="bi"></i></button></div></li>
+</ol>
+</section>
 </section>
 <section id="rclone-connecting-to-google-drive" class="level2">
 <h2 class="anchored" data-anchor-id="rclone-connecting-to-google-drive">Rclone: Connecting to Google Drive</h2>

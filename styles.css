@@ -1062,6 +1062,12 @@ div.callout .callout-body p {
   line-height: 1.65 !important;
 }
 
+.ucsb-code-block pre code,
+.ucsb-code-block code.sourceCode {
+  background: transparent !important;
+  padding: 0 !important;
+}
+
 .ucsb-code-block code.sourceCode span {
   color: var(--white) !important;
 }
